@@ -25,9 +25,7 @@ const refreshTokenValidationSchema = z.object({
 
 const googleLogin = z.object({
   body: z.object({
-    fcmToken: z.string({
-      required_error: 'Fcm token is required!',
-    }),
+    fcmToken: z.string().optional().nullable(),
     token: z.string({
       required_error: 'Token is Required',
     }),
@@ -36,9 +34,7 @@ const googleLogin = z.object({
 });
 const appleLogin = z.object({
   body: z.object({
-    fcmToken: z.string({
-      required_error: 'Fcm token is required!',
-    }),
+    fcmToken: z.string().optional().nullable(),
     token: z.string({
       required_error: 'Token is Required',
     }),
@@ -46,9 +42,20 @@ const appleLogin = z.object({
   role: z.enum([...Role] as [string, ...string[]]).default(USER_ROLE.user),
 });
 
+const acceptInviteSchema = z.object({
+  body: z.object({
+    token: z.string({ required_error: 'Invite token is required' }),
+    password: z.string({ required_error: 'Password is required' }).min(6),
+    confirmPassword: z.string({
+      required_error: 'Confirm password is required',
+    }),
+  }),
+});
+
 export const authValidation = {
   refreshTokenValidationSchema,
   loginZodValidationSchema,
   googleLogin,
   appleLogin,
+  acceptInviteSchema,
 };

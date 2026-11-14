@@ -94,6 +94,32 @@ const eventsSchema = new Schema<IEvents>(
       type: Date,
       default: null,
     },
+    invitations: [
+      {
+        user: {
+          type: Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+        status: {
+          type: String,
+          enum: ['pending', 'accepted', 'rejected'],
+          default: 'pending',
+        },
+        respondedAt: {
+          type: Date,
+          default: null,
+        },
+        remindedAt: {
+          type: Date,
+          default: null,
+        },
+      },
+    ],
+    isAllDay: {
+      type: Boolean,
+      default: false,
+    },
     note: {
       type: String,
       default: null,

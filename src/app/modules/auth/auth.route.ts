@@ -25,6 +25,12 @@ router.post(
 );
 
 router.post(
+  '/accept-invite',
+  validateRequest(authValidation.acceptInviteSchema),
+  authControllers.acceptInvite,
+);
+
+router.post(
   '/refresh-token',
   validateRequest(authValidation.refreshTokenValidationSchema),
   authControllers.refreshToken,

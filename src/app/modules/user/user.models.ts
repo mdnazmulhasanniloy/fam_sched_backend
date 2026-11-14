@@ -103,6 +103,19 @@ const userSchema: Schema<IUser> = new Schema(
       type: Date,
       default: null,
     },
+    inviteTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    inviteTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    inviteTokenEmail: {
+      type: String,
+      default: null,
+    },
     fcmToken: {
       type: String,
       default: null,

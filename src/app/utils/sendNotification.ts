@@ -11,7 +11,7 @@ type NotificationPayload = {
   userId: string;
   save?: boolean;
   token?: string;
-  type?: string;
+  type?: string | null;
   referenceId?: string;
   modelType?: modeType;
   dedupeKey?: string;

@@ -13,6 +13,15 @@ const memberSchema = new Schema<IMember>(
       required: true,
       ref: 'User',
     },
+    status: {
+      type: String,
+      enum: ['pending', 'active'],
+      default: 'pending',
+    },
+    activatedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
