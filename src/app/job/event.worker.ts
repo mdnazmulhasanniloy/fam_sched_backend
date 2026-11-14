@@ -9,7 +9,16 @@ import Events from '../modules/events/events.models';
 new Worker(
   'event_notification',
   async job => {
-    const { eventId, userId, title, body, dedupeKey, reminderValue } = job.data;
+    const {
+      eventId,
+      userId,
+      title,
+      body,
+      dedupeKey,
+      reminderValue,
+      isInviteReminder,
+      type,
+    } = job.data;
 
     if (typeof reminderValue === 'number' && reminderValue <= 0) {
       console.log('Skipping disabled reminder for event:', eventId);
@@ -25,8 +34,28 @@ new Worker(
     }
 
     const event = await Events.findById(eventId);
+    if (!event || event.isDeleted) {
+      console.log('Skipping notification for missing/deleted event:', eventId);
+      return;
+    }
 
-    const user = await User.findById(userId); 
+    if (isInviteReminder) {
+      if (new Date(event.startEvent).getTime() <= Date.now()) {
+        console.log('Skipping invite reminder; event already started:', eventId);
+        return;
+      }
+      const invite = (event.invitations || []).find(
+        item => item.user.toString() === userId,
+      );
+      if (!invite || invite.status !== 'pending' || invite.remindedAt) {
+        console.log('Skipping invite reminder; no longer pending:', eventId);
+        return;
+      }
+      invite.remindedAt = new Date();
+      await event.save();
+    }
+
+    const user = await User.findById(userId);
 
     if (!user?.fcmToken || !user?.notification) {
       console.log(
@@ -39,12 +68,11 @@ new Worker(
         description: body,
         refference: eventId,
         model_type: modeType.Events,
+        type: type || null,
         ...(dedupeKey ? { dedupeKey } : {}),
       });
       return;
     }
-
-     
 
     await sendSingleNotification(user.fcmToken, {
       title: title,
@@ -54,6 +82,7 @@ new Worker(
       token: user.fcmToken,
       referenceId: eventId,
       dedupeKey,
+      type,
     });
 
     console.log('📨 Notification sent for Event:', eventId);

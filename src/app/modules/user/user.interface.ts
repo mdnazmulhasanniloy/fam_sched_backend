@@ -21,6 +21,9 @@ export interface IUser {
   address?: string;
   needsPasswordChange: boolean;
   temporaryPasswordExpiresAt?: Date | null;
+  inviteTokenHash?: string | null;
+  inviteTokenExpiresAt?: Date | null;
+  inviteTokenEmail?: string | null;
   passwordChangedAt?: Date;
   isDeleted: boolean;
   expireAt: Date;

@@ -1,9 +1,20 @@
 import { Model, ObjectId } from 'mongoose';
 import { IUser } from '../user/user.interface';
+
 interface IRemainder {
   value: number;
   unit: string;
 }
+
+export type TAssignmentStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface IEventInvitation {
+  user: ObjectId | IUser | string;
+  status: TAssignmentStatus;
+  respondedAt?: Date | null;
+  remindedAt?: Date | null;
+}
+
 export interface IEvents {
   _id: string;
   user: ObjectId | IUser;
@@ -22,8 +33,10 @@ export interface IEvents {
   timezone: string;
   jobIds: string[];
   notifyHistory: Date[];
-  assignmentStatus?: 'pending' | 'accepted' | 'rejected';
+  assignmentStatus?: TAssignmentStatus;
   respondedAt?: Date | null;
+  invitations?: IEventInvitation[];
+  isAllDay?: boolean;
   isAssignMe: boolean;
   isDeleted: boolean;
   isCompleted: boolean;

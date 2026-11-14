@@ -4,135 +4,96 @@ import Member from './member.models';
 import QueryBuilder from '../../core/builder/QueryBuilder';
 import AppError from '../../error/AppError';
 import { User } from '../user/user.models';
-import { modeType } from '../notification/notification.interface';
-import { USER_ROLE } from '../user/user.constants';
-import { sendEmail } from '../../utils/mailSender';
-import path from 'path';
-import fs from 'fs';
-import generateCryptoString from '../../utils/generateCryptoString';
+import { Login_With, USER_ROLE } from '../user/user.constants';
 import { notificationQueue } from '../../redis';
-import bcrypt from 'bcrypt';
-import config from '../../config';
+import { modeType } from '../notification/notification.interface';
 import { isValidObjectId } from 'mongoose';
+import {
+  FAMILY_MEMBER_ROLES,
+  toApiMemberRole,
+  toStoredUserRole,
+} from '../../utils/familyAccess';
+import {
+  issueInviteTokenForUser,
+  sendAnydayMemberInviteEmail,
+} from './member.inviteEmail';
 
-const resendInvite = async (id: string, actorId: string, actorRole: string) => {
-  if (!isValidObjectId(id)) {
-    throw new AppError(httpStatus.BAD_REQUEST, 'Invalid member ID');
+const mapMembershipItem = (doc: any) => {
+  const plain = doc?.toObject ? doc.toObject() : doc;
+  const memberUser = plain?.member || {};
+  const passwordPending = Boolean(memberUser?.needsPasswordChange);
+
+  // Prefer explicit status. Old rows without status derive from invite flags.
+  // If status was left at schema default "pending" but the user already finished
+  // password setup, treat them as active.
+  let status: 'pending' | 'active';
+  if (plain?.status === 'active') {
+    status = 'active';
+  } else if (plain?.status === 'pending' && passwordPending) {
+    status = 'pending';
+  } else if (plain?.status === 'pending' && !passwordPending) {
+    status = 'active';
+  } else {
+    status = passwordPending ? 'pending' : 'active';
   }
 
-  const member = await Member.findById(id);
-  if (!member) {
-    throw new AppError(httpStatus.NOT_FOUND, 'Member not found');
-  }
-
-  const isAdmin = [
-    USER_ROLE.admin,
-    USER_ROLE.super_admin,
-    USER_ROLE.sub_admin,
-  ].includes(actorRole);
-  if (!isAdmin && member.user.toString() !== actorId) {
-    throw new AppError(
-      httpStatus.FORBIDDEN,
-      'Only the owner or an admin can resend this invite',
-    );
-  }
-
-  const memberUser = await User.findById(member.member).select('+password');
-  if (!memberUser || memberUser.isDeleted) {
-    throw new AppError(httpStatus.NOT_FOUND, 'Member user not found');
-  }
-
-  const now = new Date();
-  if (
-    !memberUser.needsPasswordChange ||
-    !memberUser.temporaryPasswordExpiresAt
-  ) {
-    throw new AppError(
-      httpStatus.BAD_REQUEST,
-      'This member does not have a pending temporary password invite',
-    );
-  }
-  // if (memberUser.temporaryPasswordExpiresAt.getTime() > now.getTime()) {
-  //   throw new AppError(
-  //     httpStatus.BAD_REQUEST,
-  //     'The temporary password has not expired yet',
-  //   );
-  // }
-
-  const owner = await User.findById(member.user);
-  if (!owner) {
-    throw new AppError(httpStatus.NOT_FOUND, 'Member owner not found');
-  }
-
-  const temporaryPassword = generateCryptoString(6);
-  const temporaryPasswordExpiresAt = new Date(
-    now.getTime() + 48 * 60 * 60 * 1000,
-  );
-  const html = fs
-    .readFileSync(
-      path.join(__dirname, '../../../../public/view/add_member.html'),
-      'utf8',
-    )
-    .replace('{{memberName}}', memberUser.name)
-    .replace('{{addedByName}}', owner.name)
-    .replace('{{memberEmail}}', memberUser.email)
-    .replace('{{temporaryPassword}}', temporaryPassword);
-  const hashedPassword = await bcrypt.hash(
-    temporaryPassword,
-    Number(config.bcrypt_salt_rounds),
-  );
-
-  // Match the previous credentials so concurrent resends or password resets
-  // cannot overwrite each other.
-  const updated = await User.findOneAndUpdate(
-    {
-      _id: memberUser._id,
-      password: memberUser.password,
-      needsPasswordChange: true,
-      // temporaryPasswordExpiresAt: { $lte: now },
-      isDeleted: false,
-    },
-    { $set: { password: hashedPassword, temporaryPasswordExpiresAt } },
-    { new: true },
-  );
-  if (!updated) {
-    throw new AppError(
-      httpStatus.CONFLICT,
-      'The invite has changed. Please refresh and try again',
-    );
-  }
-
-  try {
-    await sendEmail(memberUser.email, 'Your New Member Invite', html);
-  } catch (error) {
-    // Restore only if the credentials are still the ones from this resend.
-    await User.updateOne(
-      {
-        _id: memberUser._id,
-        password: hashedPassword,
-        temporaryPasswordExpiresAt,
-      },
-      {
-        $set: {
-          password: memberUser.password,
-          temporaryPasswordExpiresAt: memberUser.temporaryPasswordExpiresAt,
-        },
-      },
-    );
-    throw error;
-  }
-
-  return { memberId: id, email: memberUser.email, temporaryPasswordExpiresAt };
+  return {
+    ...plain,
+    status,
+    member: memberUser
+      ? {
+          ...memberUser,
+          // Legacy "worker" is returned as member role "user".
+          role: toApiMemberRole(memberUser.role),
+          needsPasswordChange: status === 'pending' ? true : false,
+        }
+      : memberUser,
+  };
 };
 
-const createMember = async (payload: IMemberCreate) => {
-  const randomPass = generateCryptoString(6, ' ').trim();
-  const isExists = await User.isUserExist(payload?.email);
-  const user = await User.findById(payload?.user);
-  if (isExists) {
+const assertOwnerActor = (ownerId: string, actorId: string) => {
+  if (ownerId !== actorId) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      'Only the calendar owner can manage members',
+    );
+  }
+};
+
+const createMember = async (payload: IMemberCreate, actorRole?: string) => {
+  const requestedRole = payload.role || 'user';
+  if (requestedRole === ('owner' as string)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Role owner is not allowed');
+  }
+  if (!['user', 'admin'].includes(requestedRole)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Role must be user or admin');
+  }
+  if (requestedRole === 'admin' && actorRole && actorRole !== USER_ROLE.user) {
+    // Family owners use role "user" on their account. Platform admins are separate.
+  }
+
+  const owner = await User.findById(payload.user);
+  if (!owner || owner.isDeleted) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Owner not found');
+  }
+  if (owner.role !== USER_ROLE.user && owner.role !== USER_ROLE.admin) {
+    // Allow owners who are still on user role (calendar owners).
+  }
+
+  const storedRole = toStoredUserRole(requestedRole as 'user' | 'admin');
+  const existingUser = await User.isUserExist(payload.email);
+
+  if (existingUser) {
+    if (existingUser._id.toString() === payload.user) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        'You cannot invite yourself as a member',
+      );
+    }
+
     const existingMember = await Member.findOne({
       user: payload.user,
-      member: isExists._id,
+      member: existingUser._id,
     });
     if (existingMember) {
       throw new AppError(
@@ -141,35 +102,73 @@ const createMember = async (payload: IMemberCreate) => {
       );
     }
 
+    await User.findByIdAndUpdate(existingUser._id, {
+      $set: {
+        role: storedRole,
+        needsPasswordChange: true,
+      },
+    });
+
     const member = await Member.create({
       user: payload.user,
-      member: isExists._id,
+      member: existingUser._id,
+      status: 'pending',
+      activatedAt: null,
     });
-    await notificationQueue.add('send_notification', {
-      receiver: isExists._id,
-      message: `You have been added as a member`,
-      // eslint-disable-next-line @typescript-eslint/no-extra-non-null-assertion
-      description: `${user!?.name} has added you to their member list. You can now access associated features and updates.`,
-      refference: member?._id,
-      model_type: modeType.Member,
-    });
-    await sendEmail(
-      isExists.email,
-      'You are invited to a Sky Sync team',
-      '<h1>You are invited!</h1><p>You have been added as a member of a Sky Sync team. We look forward to having you on the team!</p>',
+
+    const { token } = await issueInviteTokenForUser(
+      existingUser._id.toString(),
+      existingUser.email,
     );
-    return member;
+
+    const isSocial = [Login_With.google, Login_With.apple].includes(
+      existingUser.loginWth as Login_With,
+    );
+
+    try {
+      await sendAnydayMemberInviteEmail({
+        to: existingUser.email,
+        memberName: existingUser.name || payload.name,
+        inviterName: owner.name,
+        inviteToken: token,
+        isSocialAccount: isSocial,
+      });
+    } catch (err) {
+      console.error('Member invite email delivery failed:', err);
+    }
+
+    // In-app notice for invitee (not the owner-joined notification).
+    await notificationQueue.add('send_notification', {
+      receiver: existingUser._id,
+      message: 'Anyday invitation',
+      description: `${owner.name} invited you to their Anyday calendar.`,
+      refference: member._id,
+      model_type: modeType.Member,
+      type: 'member_invited',
+      dedupeKey: `member-invited:${member._id}`,
+    });
+
+    return mapMembershipItem(
+      await Member.findById(member._id).populate([
+        { path: 'user', select: '_id name email phoneNumber profile role' },
+        {
+          path: 'member',
+          select:
+            '_id name email phoneNumber profile role needsPasswordChange',
+        },
+      ]),
+    );
   }
 
   const userCreate = await User.create({
-    name: payload?.name,
-    email: payload?.email,
-    password: payload?.password || randomPass,
-    role: USER_ROLE?.worker,
+    name: payload.name,
+    email: payload.email,
+    role: storedRole,
     needsPasswordChange: true,
     temporaryPasswordExpiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
     'verification.status': true,
     expireAt: null,
+    loginWth: Login_With.credentials,
   });
 
   if (!userCreate) {
@@ -182,28 +181,161 @@ const createMember = async (payload: IMemberCreate) => {
   const result = await Member.create({
     user: payload.user,
     member: userCreate._id,
+    status: 'pending',
+    activatedAt: null,
   });
-  if (!result) {
-    throw new AppError(httpStatus.BAD_REQUEST, 'Failed to create member');
+
+  const { token } = await issueInviteTokenForUser(
+    userCreate._id.toString(),
+    payload.email,
+  );
+
+  try {
+    await sendAnydayMemberInviteEmail({
+      to: payload.email,
+      memberName: payload.name,
+      inviterName: owner.name,
+      inviteToken: token,
+    });
+  } catch (err) {
+    console.error('Member invite email delivery failed:', err);
   }
 
-  const otpEmailPath = path.join(
-    __dirname,
-    '../../../../public/view/add_member.html',
+  return mapMembershipItem(
+    await Member.findById(result._id).populate([
+      { path: 'user', select: '_id name email phoneNumber profile role' },
+      {
+        path: 'member',
+        select: '_id name email phoneNumber profile role needsPasswordChange',
+      },
+    ]),
+  );
+};
+
+const resendInvite = async (id: string, actorId: string) => {
+  if (!isValidObjectId(id)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Invalid member ID');
+  }
+
+  const membership = await Member.findById(id);
+  if (!membership) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Member not found');
+  }
+
+  assertOwnerActor(membership.user.toString(), actorId);
+
+  if (membership.status === 'active') {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'This member has already accepted the invite',
+    );
+  }
+
+  const memberUser = await User.findById(membership.member);
+  if (!memberUser || memberUser.isDeleted) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Member user not found');
+  }
+
+  const owner = await User.findById(membership.user);
+  if (!owner) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Member owner not found');
+  }
+
+  membership.status = 'pending';
+  membership.activatedAt = null;
+  await membership.save();
+
+  await User.findByIdAndUpdate(memberUser._id, {
+    $set: { needsPasswordChange: true },
+  });
+
+  const { token, expiresAt } = await issueInviteTokenForUser(
+    memberUser._id.toString(),
+    memberUser.email,
   );
 
-  await sendEmail(
-    payload?.email,
-    'Welcome to the Team - Member Access Created',
-    fs
-      .readFileSync(otpEmailPath, 'utf8')
-      .replace('{{memberName}}', payload?.name)
-      // eslint-disable-next-line @typescript-eslint/no-extra-non-null-assertion
-      .replace('{{addedByName}}', user!?.name)
-      .replace('{{memberEmail}}', payload?.email)
-      .replace('{{temporaryPassword}}', payload?.password || randomPass),
+  const isSocial = [Login_With.google, Login_With.apple].includes(
+    memberUser.loginWth as Login_With,
   );
-  return result;
+
+  await sendAnydayMemberInviteEmail({
+    to: memberUser.email,
+    memberName: memberUser.name,
+    inviterName: owner.name,
+    inviteToken: token,
+    isSocialAccount: isSocial,
+  });
+
+  return {
+    memberId: id,
+    email: memberUser.email,
+    status: 'pending',
+    inviteExpiresAt: expiresAt,
+  };
+};
+
+const updateMemberRole = async (
+  id: string,
+  actorId: string,
+  role: 'admin' | 'user',
+) => {
+  if (!isValidObjectId(id)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Invalid member ID');
+  }
+  if (!['admin', 'user'].includes(role)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Role must be admin or user');
+  }
+
+  const membership = await Member.findById(id);
+  if (!membership) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Member not found');
+  }
+
+  assertOwnerActor(membership.user.toString(), actorId);
+
+  if (membership.member.toString() === membership.user.toString()) {
+    throw new AppError(httpStatus.FORBIDDEN, 'Cannot change the owner role');
+  }
+
+  const memberUser = await User.findById(membership.member);
+  if (!memberUser || memberUser.isDeleted) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Member user not found');
+  }
+
+  if (toApiMemberRole(memberUser.role) === FAMILY_MEMBER_ROLES.owner) {
+    throw new AppError(httpStatus.FORBIDDEN, 'Cannot change the owner role');
+  }
+
+  await User.findByIdAndUpdate(memberUser._id, {
+    $set: { role: toStoredUserRole(role) },
+  });
+
+  const passwordPending = Boolean(memberUser.needsPasswordChange);
+  let status: 'pending' | 'active';
+  if (membership.status === 'active') {
+    status = 'active';
+  } else if (membership.status === 'pending' && passwordPending) {
+    status = 'pending';
+  } else if (membership.status === 'pending' && !passwordPending) {
+    status = 'active';
+  } else {
+    status = passwordPending ? 'pending' : 'active';
+  }
+
+  // Keep stored status aligned for older rows.
+  if (membership.status !== status) {
+    membership.status = status;
+    if (status === 'active' && !membership.activatedAt) {
+      membership.activatedAt = new Date();
+    }
+    await membership.save();
+  }
+
+  return {
+    _id: membership._id,
+    role,
+    status,
+  };
 };
 
 const getAllMember = async (query: Record<string, any>) => {
@@ -226,43 +358,48 @@ const getAllMember = async (query: Record<string, any>) => {
   const data = await memberModel.modelQuery;
   const meta = await memberModel.countTotal();
 
-  const response = { data, meta };
-  return response;
+  return {
+    data: data.map(mapMembershipItem),
+    meta,
+  };
 };
 
 const getMemberById = async (id: string) => {
   const result = await Member.findById(id).populate([
     { path: 'user', select: '_id name email phoneNumber profile role' },
-    { path: 'member', select: '_id name email phoneNumber profile role' },
+    {
+      path: 'member',
+      select: '_id name email phoneNumber profile role needsPasswordChange',
+    },
   ]);
   if (!result) {
-    throw new Error('Member not found!');
+    throw new AppError(httpStatus.NOT_FOUND, 'Member not found!');
   }
-
-  return result;
+  return mapMembershipItem(result);
 };
 
 const updateMember = async (id: string, payload: Partial<IMember>) => {
   const result = await Member.findByIdAndUpdate(id, payload, { new: true });
   if (!result) {
-    throw new Error('Failed to update Member');
+    throw new AppError(httpStatus.BAD_REQUEST, 'Failed to update Member');
   }
-
   return result;
 };
 
-const deleteMember = async (id: string) => {
-  const result = await Member.findByIdAndDelete(id);
-  if (!result) {
+const deleteMember = async (id: string, actorId: string) => {
+  const membership = await Member.findById(id);
+  if (!membership) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Failed to delete member');
   }
-
-  return result;
+  assertOwnerActor(membership.user.toString(), actorId);
+  await Member.findByIdAndDelete(id);
+  return membership;
 };
 
 export const memberService = {
   resendInvite,
   createMember,
+  updateMemberRole,
   getAllMember,
   getMemberById,
   updateMember,

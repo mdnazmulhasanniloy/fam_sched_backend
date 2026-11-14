@@ -28,6 +28,10 @@ import { DecodedIdToken } from 'firebase-admin/auth';
 import { Login_With, USER_ROLE } from '../user/user.constants';
 import { Request } from 'express';
 import firebaseAdmin from '../../utils/firebase';
+import {
+  activatePendingMembershipsForUser,
+  assertInviteToken,
+} from '../member/member.activation';
 
 const ensureTemporaryPasswordIsValid = (user: IUser) => {
   if (
@@ -152,7 +156,58 @@ const changePassword = async (id: string, payload: TChangePassword) => {
     { new: true },
   );
 
+  try {
+    await activatePendingMembershipsForUser(id);
+  } catch (err) {
+    console.error('Membership activation after password change failed:', err);
+  }
+
   return result;
+};
+
+const acceptInvite = async (payload: {
+  token: string;
+  password: string;
+  confirmPassword: string;
+}) => {
+  if (payload.password !== payload.confirmPassword) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'New password and confirm password do not match',
+    );
+  }
+  if (!payload.password || payload.password.length < 6) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'Password must be at least 6 characters',
+    );
+  }
+
+  const user = await assertInviteToken(payload.token);
+  const hashedPassword = await bcrypt.hash(
+    payload.password,
+    Number(config.bcrypt_salt_rounds),
+  );
+
+  await User.findByIdAndUpdate(user._id, {
+    $set: {
+      password: hashedPassword,
+      needsPasswordChange: false,
+      temporaryPasswordExpiresAt: null,
+      passwordChangedAt: new Date(),
+      inviteTokenHash: null,
+      inviteTokenExpiresAt: null,
+      inviteTokenEmail: null,
+      'verification.status': true,
+    },
+  });
+
+  await activatePendingMembershipsForUser(user._id.toString());
+
+  return {
+    email: user.email,
+    activated: true,
+  };
 };
 
 // Forgot password
@@ -266,6 +321,12 @@ const resetPassword = async (token: string, payload: TResetPassword) => {
     },
   });
 
+  try {
+    await activatePendingMembershipsForUser(String(decode?.userId));
+  } catch (err) {
+    console.error('Membership activation after reset password failed:', err);
+  }
+
   return result;
 };
 
@@ -337,13 +398,14 @@ const googleLogin = async (payload: any, req: Request) => {
     if (!decodedToken)
       throw new AppError(httpStatus.BAD_REQUEST, 'Invalid token');
 
-    if (!(await isValidFcmToken(payload?.fcmToken)))
+    if (payload?.fcmToken && !(await isValidFcmToken(payload?.fcmToken))) {
       throw new AppError(httpStatus.BAD_REQUEST, 'FCM Token is invalid');
+    }
 
-    if (!decodedToken?.email_verified) {
+    if (decodedToken.email_verified === false) {
       throw new AppError(
-        httpStatus?.BAD_REQUEST,
-        'your mail not verified from google',
+        httpStatus.BAD_REQUEST,
+        'Your email is not verified with Google',
       );
     }
     const isExist: IUser | null = await User.isUserExist(
@@ -353,12 +415,15 @@ const googleLogin = async (payload: any, req: Request) => {
     if (isExist) {
       if (isExist?.status !== 'active')
         throw new AppError(httpStatus.FORBIDDEN, 'This account is Blocked');
-      // Login_With.credentials ||
-      if (isExist?.loginWth === (Login_With.facebook || Login_With.apple))
+      if (
+        isExist?.loginWth === Login_With.facebook ||
+        isExist?.loginWth === Login_With.apple
+      ) {
         throw new AppError(
           httpStatus.FORBIDDEN,
-          `This account in not registered with google login. try it ${isExist?.loginWth}`,
+          `This account is not registered with Google login. Try ${isExist?.loginWth}`,
         );
+      }
 
       if (isExist?.isDeleted)
         throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted');
@@ -406,10 +471,21 @@ const googleLogin = async (payload: any, req: Request) => {
 
         await User.findByIdAndUpdate(
           isExist?._id,
-          { device, fcmToken: payload?.fcmToken },
+          {
+            device,
+            ...(payload?.fcmToken ? { fcmToken: payload.fcmToken } : {}),
+            loginWth: Login_With.google,
+          },
           { new: true, upsert: false },
         );
       }
+
+      try {
+        await activatePendingMembershipsForUser(isExist._id.toString());
+      } catch (err) {
+        console.error('Membership activation after Google login failed:', err);
+      }
+
       return {
         user: isExist,
         accessToken,
@@ -497,13 +573,14 @@ const appleLogin = async (payload: any, req: Request) => {
     if (!decodedToken)
       throw new AppError(httpStatus.BAD_REQUEST, 'Invalid token');
 
-    if (!(await isValidFcmToken(payload?.fcmToken)))
+    if (payload?.fcmToken && !(await isValidFcmToken(payload?.fcmToken))) {
       throw new AppError(httpStatus.BAD_REQUEST, 'FCM Token is invalid');
+    }
 
-    if (!decodedToken?.email_verified) {
+    if (!decodedToken.email) {
       throw new AppError(
-        httpStatus?.BAD_REQUEST,
-        'your mail not verified from google',
+        httpStatus.BAD_REQUEST,
+        'Apple did not return an email for this account',
       );
     }
     const isExist: IUser | null = await User.isUserExist(
@@ -513,12 +590,15 @@ const appleLogin = async (payload: any, req: Request) => {
     if (isExist) {
       if (isExist?.status !== 'active')
         throw new AppError(httpStatus.FORBIDDEN, 'This account is Blocked');
-      // Login_With.credentials ||
-      if (isExist?.loginWth === (Login_With.facebook || Login_With.google))
+      if (
+        isExist?.loginWth === Login_With.facebook ||
+        isExist?.loginWth === Login_With.google
+      ) {
         throw new AppError(
           httpStatus.FORBIDDEN,
-          `This account in not registered with google login. try it ${isExist?.loginWth}`,
+          `This account is not registered with Apple login. Try ${isExist?.loginWth}`,
         );
+      }
 
       if (isExist?.isDeleted)
         throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted');
@@ -566,10 +646,21 @@ const appleLogin = async (payload: any, req: Request) => {
 
         await User.findByIdAndUpdate(
           isExist?._id,
-          { device, fcmToken: payload?.fcmToken },
+          {
+            device,
+            ...(payload?.fcmToken ? { fcmToken: payload.fcmToken } : {}),
+            loginWth: Login_With.apple,
+          },
           { new: true, upsert: false },
         );
       }
+
+      try {
+        await activatePendingMembershipsForUser(isExist._id.toString());
+      } catch (err) {
+        console.error('Membership activation after Apple login failed:', err);
+      }
+
       return {
         user: isExist,
         accessToken,
@@ -683,6 +774,7 @@ const resetPasswordLink = async (token: string) => {
 export const authServices = {
   login,
   changePassword,
+  acceptInvite,
   forgotPassword,
   resetPassword,
   refreshToken,

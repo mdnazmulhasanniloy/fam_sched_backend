@@ -1,5 +1,44 @@
 import moment from 'moment-timezone';
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Parse YYYY-MM-DD as that calendar date in the event timezone (inclusive end). */
+export const parseEventBoundary = (
+  value: string | Date,
+  timezone: string,
+  boundary: 'start' | 'end',
+  isAllDay?: boolean,
+) => {
+  const cleanTZ = (timezone || 'UTC').replace(/\s+/g, '');
+  if (typeof value === 'string' && DATE_ONLY.test(value)) {
+    if (boundary === 'start') {
+      return moment.tz(value, 'YYYY-MM-DD', cleanTZ).startOf('day').utc().toDate();
+    }
+    return moment.tz(value, 'YYYY-MM-DD', cleanTZ).endOf('day').utc().toDate();
+  }
+
+  if (isAllDay) {
+    const local = moment.tz(value, cleanTZ);
+    return boundary === 'start'
+      ? local.clone().startOf('day').utc().toDate()
+      : local.clone().endOf('day').utc().toDate();
+  }
+
+  return moment.tz(value, cleanTZ).utc().toDate();
+};
+
+export const formatEventBoundaryForUser = (
+  value: Date,
+  timezone: string,
+  isAllDay?: boolean,
+) => {
+  const cleanTZ = (timezone || 'UTC').replace(/\s+/g, '');
+  if (isAllDay) {
+    return moment.utc(value).tz(cleanTZ).format('YYYY-MM-DD');
+  }
+  return moment.utc(value).tz(cleanTZ).format();
+};
+
 // ✅ Calculate reminder time (UTC safe)
 // export const calculateReminderTime = (
 //   startDate: Date,
@@ -93,11 +132,13 @@ export const convertToUserTZ = (date: Date, tz: string) => {
 export const convertEventToUserTZ = (event: any, timezone: string) => {
   // Clean timezone - remove spaces
   const cleanTZ = (timezone || 'UTC').replace(/\s+/g, '');
+  const isAllDay = Boolean(event.isAllDay);
 
   return {
     ...event,
-    startEvent: moment.utc(event.startEvent).tz(cleanTZ).format(),
-    endEvent: moment.utc(event.endEvent).tz(cleanTZ).format(),
+    isAllDay,
+    startEvent: formatEventBoundaryForUser(event.startEvent, cleanTZ, isAllDay),
+    endEvent: formatEventBoundaryForUser(event.endEvent, cleanTZ, isAllDay),
   };
 };
 

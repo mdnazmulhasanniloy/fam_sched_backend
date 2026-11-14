@@ -33,7 +33,15 @@ export default {
   jwt_access_expires_in: process.env.JWT_ACCESS_EXPIRES_IN,
   jwt_refresh_expires_in: process.env.JWT_REFRESH_EXPIRES_IN,
   nodemailer_host_email: process.env.NODEMAILER_HOST_EMAIL,
-  nodemailer_host_pass: process.env.NODEMAILER_HOST_PASS,
+  nodemailer_host_pass: (
+    process.env.NODEMAILER_HOST_PASS ||
+    process.env['NODEMAILER_HOST_PASS '] ||
+    ''
+  ).trim(),
+  nodemailer_from_email: process.env.NODEMAILER_FROM_EMAIL,
+  nodemailer_host:
+    process.env.NODEMAILER_HOST || process.env.SMTP_HOST || 'smtp.gmail.com',
+  nodemailer_port: process.env.NODEMAILER_PORT || process.env.SMTP_PORT || '587',
   socket_port: process.env.SOCKET_PORT,
   stripe_secret: process.env.STRIPE_API_SECRET,
   stripe_key: process.env.STRIPE_API_KEY,

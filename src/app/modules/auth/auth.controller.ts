@@ -85,6 +85,16 @@ const changePassword = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const acceptInvite = catchAsync(async (req: Request, res: Response) => {
+  const result = await authServices.acceptInvite(req.body);
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    success: true,
+    message: 'Invitation accepted successfully',
+    data: result,
+  });
+});
+
 // forgot password
 const forgotPassword = catchAsync(async (req: Request, res: Response) => {
   const result = await authServices.forgotPassword(req?.body?.email);
@@ -144,6 +154,7 @@ const resetPasswordLink = catchAsync(async (req: Request, res: Response) => {
 export const authControllers = {
   login,
   changePassword,
+  acceptInvite,
   forgotPassword,
   resetPassword,
   refreshToken,

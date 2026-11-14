@@ -5,7 +5,7 @@ import sendResponse from '../../utils/sendResponse';
 
 const createEvents = catchAsync(async (req: Request, res: Response) => {
   req.body.user = req?.user?.userId;
-  const result = await eventsService.createEvents(req.body);
+  const result = await eventsService.createEvents(req.body, req.user.userId);
   sendResponse(res, {
     statusCode: 201,
     success: true,
@@ -38,7 +38,11 @@ const getEventsById = catchAsync(async (req: Request, res: Response) => {
 });
 
 const updateEvents = catchAsync(async (req: Request, res: Response) => {
-  const result = await eventsService.updateEvents(req.params.id, req.body);
+  const result = await eventsService.updateEvents(
+    req.params.id,
+    req.body,
+    req.user.userId,
+  );
   sendResponse(res, {
     statusCode: 200,
     success: true,
@@ -61,8 +65,24 @@ const respondToAssignment = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const resendEventInvite = catchAsync(async (req: Request, res: Response) => {
+  const result = await eventsService.resendEventInvite(
+    req.params.id,
+    req.user.userId,
+  );
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: 'Event invitation resent successfully',
+    data: result,
+  });
+});
+
 const deleteEvents = catchAsync(async (req: Request, res: Response) => {
-  const result = await eventsService.deleteEvents(req.params.id);
+  const result = await eventsService.deleteEvents(
+    req.params.id,
+    req.user.userId,
+  );
   sendResponse(res, {
     statusCode: 200,
     success: true,
@@ -78,4 +98,5 @@ export const eventsController = {
   updateEvents,
   deleteEvents,
   respondToAssignment,
+  resendEventInvite,
 };
