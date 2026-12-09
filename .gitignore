@@ -12,6 +12,4 @@ config.bat
 .gitignore
 pnpm-lock.yaml
 pnpm-workspace.yaml
-.env
-.env.*
 !.env.example
