@@ -22,6 +22,12 @@ const memberSchema = new Schema<IMember>(
       type: Date,
       default: null,
     },
+    // Family role on THIS owner's calendar only. Never stored on the user.
+    role: {
+      type: String,
+      enum: ['user', 'member_admin'],
+      default: 'user',
+    },
   },
   {
     timestamps: true,
@@ -29,6 +35,7 @@ const memberSchema = new Schema<IMember>(
 );
 
 memberSchema.index({ user: 1, member: 1 }, { unique: true });
+memberSchema.index({ member: 1, status: 1, role: 1 });
 
 const Member = model<IMember, IMemberModules>('Member', memberSchema);
 export default Member;

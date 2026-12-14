@@ -41,6 +41,18 @@ const markAsDone = catchAsync(async (req: Request, res: Response) => {
     data: result,
   });
 });
+const markOneAsRead = catchAsync(async (req: Request, res: Response) => {
+  const result = await notificationServices.markOneAsRead(
+    req.params.id,
+    req?.user?.userId,
+  );
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    success: true,
+    message: 'Notification marked as read successfully',
+    data: result,
+  });
+});
 const deleteAll = catchAsync(async (req: Request, res: Response) => {
   const result = await notificationServices.deleteAll(req?.user?.userId);
   sendResponse(res, {
@@ -55,5 +67,6 @@ export const notificationControllers = {
   insertNotificationIntoDb,
   getAllNotifications,
   markAsDone,
+  markOneAsRead,
   deleteAll,
 };

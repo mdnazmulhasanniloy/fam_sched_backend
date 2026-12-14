@@ -7,12 +7,12 @@ const router = Router();
 
 router.get(
   '/user-calendar',
-  auth(USER_ROLE.user, USER_ROLE.worker),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   homepageDataController.calendarData,
 );
 router.get(
   '/worker-calendar',
-  auth(USER_ROLE.user, USER_ROLE.worker),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   homepageDataController.WorkerCalendarData,
 );
 

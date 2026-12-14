@@ -50,7 +50,7 @@ export const buildAnydayInviteHtml = ({
     .replace(
       /{{nextStep}}/g,
       isSocialAccount
-        ? 'Open the activation link, then sign in with Google or Apple to join this calendar.'
+        ? 'Open the Anyday app and sign in with this email address (or with Google/Apple) to join this calendar.'
         : 'Open the activation link and set your password to join this calendar.',
     );
 };
@@ -65,14 +65,17 @@ export const sendAnydayMemberInviteEmail = async ({
   to: string;
   memberName: string;
   inviterName: string;
-  inviteToken: string;
+  inviteToken: string | null;
   isSocialAccount?: boolean;
 }) => {
   const base =
     (config.client_Url || config.server_url || '').replace(/\/$/, '') ||
     'https://anyday.app';
-  const activationUrl = `${base}/accept-invite?token=${encodeURIComponent(inviteToken)}`;
-  const subject = `${inviterName} invited you to Anyday`;
+  // Accounts that can already sign in get no token: signing in joins them.
+  const activationUrl = inviteToken
+    ? `${base}/accept-invite?token=${encodeURIComponent(inviteToken)}`
+    : base;
+  const subject = `${inviterName} invited you to join their Anyday calendar`;
   const html = buildAnydayInviteHtml({
     memberName,
     inviterName,

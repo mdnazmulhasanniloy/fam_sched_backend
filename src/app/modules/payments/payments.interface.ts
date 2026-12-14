@@ -9,6 +9,7 @@ export interface IPayments {
   amount: number;
   status: 'paid' | 'pending' | 'cancel' | 'refound';
   tranId: string;
+  stripeSessionId?: string;
   cardLast4: string;
   receipt_url: string;
   paymentIntentId: string;

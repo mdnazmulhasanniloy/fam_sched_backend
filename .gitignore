@@ -13,3 +13,7 @@ config.bat
 pnpm-lock.yaml
 pnpm-workspace.yaml
 !.env.example
+
+.env
+.env.*
+!.env.example

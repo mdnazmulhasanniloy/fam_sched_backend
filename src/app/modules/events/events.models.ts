@@ -7,6 +7,12 @@ const eventsSchema = new Schema<IEvents>(
       type: Types.ObjectId,
       ref: 'User',
     },
+    // Who actually created it (the Owner, or an Admin acting for the Owner).
+    createdBy: {
+      type: Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     title: {
       type: String,
       required: true,

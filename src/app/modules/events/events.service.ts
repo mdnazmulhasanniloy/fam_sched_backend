@@ -17,8 +17,12 @@ import {
 import { User } from '../user/user.models';
 import { modeType } from '../notification/notification.interface';
 import { sendSingleNotification } from '../../utils/sendNotification';
-import { canManageFamilyEvents } from '../../utils/familyAccess';
-import { Types } from 'mongoose';
+import {
+  adminCalendarOwnerIds,
+  canManageFamilyEvents,
+} from '../../utils/familyAccess';
+import { Types, isValidObjectId } from 'mongoose';
+import { emitCalendarChanged } from '../../utils/socket';
 import Member from '../member/member.models';
 
 const notifyUserAboutEvent = async ({
@@ -290,10 +294,56 @@ const assertCanManageEvent = async (eventOwnerId: string, actorId: string) => {
   }
 };
 
-const visibleEventsFilter = (userId: string) => ({
+/**
+ * Live refresh: owner, the Admins of that calendar, the creator and the given
+ * invitees get `events::<id>` so their calendar reloads without a restart.
+ */
+const notifyCalendarChange = async (event: any, extraUserIds: string[] = []) => {
+  try {
+    const ownerId = event?.user?.toString();
+    const ids = new Set<string>(extraUserIds.filter(Boolean));
+    if (ownerId) ids.add(ownerId);
+    if (event?.createdBy) ids.add(event.createdBy.toString());
+    if (ownerId && isValidObjectId(ownerId)) {
+      const admins = await Member.find({
+        user: new Types.ObjectId(ownerId),
+        role: 'member_admin',
+        status: 'active',
+      }).select('member');
+      admins.forEach(row => ids.add(String(row.member)));
+    }
+    emitCalendarChanged(ids, { eventId: String(event?._id ?? '') });
+  } catch (err) {
+    console.error('Calendar change emit failed:', err);
+  }
+};
+
+/** Assignees / included people must be members of that owner's calendar. */
+const assertInviteesBelong = async (ownerId: string, inviteeIds: string[]) => {
+  if (!inviteeIds.length) return;
+  if (inviteeIds.some(id => !isValidObjectId(id))) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Invalid member in this event');
+  }
+  const rows = await Member.find({
+    user: new Types.ObjectId(ownerId),
+    member: { $in: inviteeIds.map(id => new Types.ObjectId(id)) },
+  }).select('member');
+  const allowed = new Set(rows.map(row => String(row.member)));
+  if (inviteeIds.some(id => !allowed.has(id))) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      'You can only assign or include members of this calendar',
+    );
+  }
+};
+
+const visibleEventsFilter = (userId: string, adminOwnerIds: string[] = []) => ({
   isDeleted: false,
   $or: [
     { user: userId },
+    ...(adminOwnerIds.length
+      ? [{ user: { $in: adminOwnerIds.map(id => new Types.ObjectId(id)) } }]
+      : []),
     {
       assignTo: userId,
       'invitations': {
@@ -337,29 +387,17 @@ const createEvents = async (payload: IEvents, actorId: string) => {
     delete (payload as any).invitations;
     delete (payload as any).jobIds;
 
-    // Family admins create events on the owner's calendar.
-    if (!payload.user || payload.user.toString() === actorId) {
-      const adminMembership = await Member.findOne({
-        member: actorId,
-        $or: [{ status: 'active' }, { status: { $exists: false } }],
-      });
-      if (
-        adminMembership &&
-        (await canManageFamilyEvents(
-          adminMembership.user.toString(),
-          actorId,
-        )) &&
-        adminMembership.user.toString() !== actorId
-      ) {
-        payload.user = adminMembership.user as any;
-      } else {
-        payload.user = actorId as any;
-      }
+    // payload.user = the calendar owner (the caller, or the Owner an Admin
+    // works for). Only the Owner or an active Admin may write to it.
+    if (!payload.user || !isValidObjectId(payload.user.toString())) {
+      payload.user = actorId as any;
     }
+    payload.createdBy = actorId as any;
     const creatorId = payload.user?.toString();
     await assertCanManageEvent(creatorId, actorId);
 
     const inviteeIds = collectInviteeIds(payload, creatorId);
+    await assertInviteesBelong(creatorId, inviteeIds);
     payload.invitations = buildInvitations(inviteeIds, [], true);
     if (inviteeIds.length) {
       payload.assignmentStatus = 'pending';
@@ -424,6 +462,7 @@ const createEvents = async (payload: IEvents, actorId: string) => {
         console.error('Assignment notification failed:', notifyErr);
       }
     }
+    await notifyCalendarChange(event, inviteeIds);
 
     const ownerTz = (
       (await User.findById(creatorId).select('timezone'))?.timezone ||
@@ -444,13 +483,14 @@ const createEvents = async (payload: IEvents, actorId: string) => {
 };
 
 const getAllEvents = async (query: Record<string, any>, userId: string) => {
+  const adminOwners = await adminCalendarOwnerIds(userId);
   try {
     const cacheKey = 'events:' + userId + ':' + JSON.stringify(query);
     const cachedData = await pubClient.get(cacheKey);
     if (cachedData) return JSON.parse(cachedData);
 
     const eventsModel = new QueryBuilder(
-      Events.find(visibleEventsFilter(userId)),
+      Events.find(visibleEventsFilter(userId, adminOwners)),
       query,
     )
       .search([''])
@@ -475,7 +515,7 @@ const getAllEvents = async (query: Record<string, any>, userId: string) => {
   } catch (err) {
     console.error('Redis caching error (getAllEvents):', err);
     const eventsModel = new QueryBuilder(
-      Events.find(visibleEventsFilter(userId)),
+      Events.find(visibleEventsFilter(userId, adminOwners)),
       query,
     )
       .search([''])
@@ -533,6 +573,7 @@ const updateEvents = async (
     delete (payload as any).invitations;
     delete (payload as any).jobIds;
     delete (payload as any).user;
+    delete (payload as any).createdBy;
 
     const oldEvent = await Events.findById(id).session(session);
     if (!oldEvent) {
@@ -540,6 +581,20 @@ const updateEvents = async (
     }
 
     await assertCanManageEvent(oldEvent.user.toString(), actorId);
+    await assertInviteesBelong(
+      oldEvent.user.toString(),
+      collectInviteeIds(
+        {
+          assignTo:
+            payload.assignTo !== undefined ? payload.assignTo : oldEvent.assignTo,
+          includeInSchedule:
+            payload.includeInSchedule !== undefined
+              ? payload.includeInSchedule
+              : oldEvent.includeInSchedule,
+        } as Partial<IEvents>,
+        oldEvent.user.toString(),
+      ),
+    );
 
     if (payload.timezone) {
       payload.timezone = (payload.timezone as string).replace(/\s+/g, '');
@@ -637,6 +692,7 @@ const updateEvents = async (
         console.error('Assignment notification failed:', notifyErr);
       }
     }
+    await notifyCalendarChange(updatedEvent, [...inviteeIds, ...previousIds]);
 
     const ownerTz = (
       (await User.findById(ownerId).select('timezone'))?.timezone ||
@@ -685,6 +741,8 @@ const deleteEvents = async (id: string, actorId: string) => {
     await event.save({ session });
     await session.commitTransaction();
     await clearEventCache(id);
+
+    await notifyCalendarChange(event, recipients);
 
     for (const userId of recipients) {
       try {
@@ -778,16 +836,24 @@ const respondToAssignment = async (
     const assignee = await User.findById(userId).select('name');
     const assigneeName = assignee?.name || 'A member';
     const accepted = status === 'accepted';
-    await notifyUserAboutEvent({
-      userId: creatorId,
-      title: accepted ? 'Event accepted' : 'Event declined',
-      body: `${assigneeName} ${accepted ? 'accepted' : 'declined'} ${event.title}.`,
-      referenceId: event._id.toString(),
-      type: accepted ? 'event_accepted' : 'event_rejected',
-    });
+    // Owner and, if different, the Admin who created the event.
+    const managers = new Set<string>([creatorId]);
+    const createdBy = event.createdBy?.toString();
+    if (createdBy && createdBy !== userId) managers.add(createdBy);
+    for (const managerId of managers) {
+      await notifyUserAboutEvent({
+        userId: managerId,
+        title: accepted ? 'Event accepted' : 'Event declined',
+        body: `${assigneeName} ${accepted ? 'accepted' : 'declined'} ${event.title}.`,
+        referenceId: event._id.toString(),
+        type: accepted ? 'event_accepted' : 'event_rejected',
+        dedupeKey: `event-response:${event._id}:${userId}:${status}:${respondedAt.getTime()}:${managerId}`,
+      });
+    }
   } catch (err) {
     console.error('Response notification failed:', err);
   }
+  await notifyCalendarChange(event, [userId]);
 
   return convertEventToUserTZ(withViewerAssignmentStatus(event, userId), 'UTC');
 };

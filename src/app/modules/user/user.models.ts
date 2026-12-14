@@ -23,6 +23,7 @@ const userSchema: Schema<IUser> = new Schema(
     password: {
       type: String,
       required: false,
+      select: false,
     },
     role: {
       type: String,
@@ -137,6 +138,22 @@ const userSchema: Schema<IUser> = new Schema(
         type: Boolean,
         default: false,
       },
+      attempts: {
+        type: Number,
+        default: 0,
+      },
+    },
+    // Password reset state (OTP hash, attempts, single-use nonce). Never returned.
+    passwordReset: {
+      type: {
+        otpHash: { type: String, default: null },
+        expiresAt: { type: Date, default: null },
+        attempts: { type: Number, default: 0 },
+        nonce: { type: String, default: null },
+        nonceExpiresAt: { type: Date, default: null },
+      },
+      default: null,
+      select: false,
     },
     device: {
       ip: {
@@ -162,6 +179,18 @@ const userSchema: Schema<IUser> = new Schema(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        delete ret.password;
+        delete ret.passwordReset;
+        delete ret.inviteTokenHash;
+        if (ret.verification) {
+          delete ret.verification.otp;
+          delete ret.verification.attempts;
+        }
+        return ret;
+      },
+    },
   },
 );
 
@@ -169,7 +198,9 @@ userSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 userSchema.pre('save', async function (next) {
   // eslint-disable-next-line @typescript-eslint/no-this-alias
   const user = this;
-  if (this.password) {
+  // Hash only when the password was set or changed on this document, so a
+  // later save() of a loaded user never hashes the hash again.
+  if (this.isModified('password') && this.password) {
     user.password = await bcrypt.hash(
       user.password,
       Number(config.bcrypt_salt_rounds),

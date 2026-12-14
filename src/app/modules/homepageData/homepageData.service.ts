@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import moment from 'moment-timezone';
 import { User } from '../user/user.models';
 import { formatEventBoundaryForUser } from '../events/events.utils';
+import { adminCalendarOwnerIds } from '../../utils/familyAccess';
 
 const mapCalendarEvent = (event: any, timezone: string) => ({
   _id: event._id,
@@ -21,6 +22,7 @@ const mapCalendarEvent = (event: any, timezone: string) => ({
   location: event.location,
   timezone: event.timezone,
   user: event.user,
+  createdBy: event.createdBy || null,
   assignTo: event.assignTo,
   includeInSchedule: event.includeInSchedule,
   assignmentStatus: event.assignmentStatus || null,
@@ -48,10 +50,17 @@ const withViewerStatus = (event: any, userId: string) => {
   return event;
 };
 
-const calendarVisibilityFilter = (userId: Types.ObjectId) => ({
+const calendarVisibilityFilter = (
+  userId: Types.ObjectId,
+  adminOwnerIds: string[] = [],
+) => ({
   isDeleted: false,
   $or: [
     { user: userId },
+    // An active Admin sees the whole calendar of each Owner they manage.
+    ...(adminOwnerIds.length
+      ? [{ user: { $in: adminOwnerIds.map(id => new Types.ObjectId(id)) } }]
+      : []),
     {
       assignTo: userId,
       $and: [
@@ -146,7 +155,7 @@ const calendarData = async (query: Record<string, any>) => {
 
   const userId = new Types.ObjectId(user);
   const events = await Events.find({
-    ...calendarVisibilityFilter(userId),
+    ...calendarVisibilityFilter(userId, await adminCalendarOwnerIds(String(user))),
     startEvent: { $lte: endOfMonth.clone().utc().toDate() },
     endEvent: { $gte: startOfMonth.clone().utc().toDate() },
   }).lean();
@@ -177,7 +186,7 @@ const WorkerCalendarData = async (query: Record<string, any>) => {
 
   const userId = new Types.ObjectId(user);
   const events = await Events.find({
-    ...calendarVisibilityFilter(userId),
+    ...calendarVisibilityFilter(userId, await adminCalendarOwnerIds(String(user))),
     startEvent: { $lte: endOfMonth.clone().utc().toDate() },
     endEvent: { $gte: startOfMonth.clone().utc().toDate() },
   }).lean();

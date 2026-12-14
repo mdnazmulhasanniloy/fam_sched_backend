@@ -9,27 +9,27 @@ const router = Router();
 
 router.post(
   '/resend-invite/:id',
-  auth(USER_ROLE.user),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   memberController.resendInvite,
 );
 
 router.post(
   '/',
-  auth(USER_ROLE.user),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   validateRequest(memberValidation.createMemberSchema),
   memberController.createMember,
 );
 
 router.patch(
   '/:id/role',
-  auth(USER_ROLE.user),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   validateRequest(memberValidation.updateMemberRoleSchema),
   memberController.updateMemberRole,
 );
 
 router.delete(
   '/:id',
-  auth(USER_ROLE.user),
+  auth(USER_ROLE.user, USER_ROLE.worker, USER_ROLE.admin),
   memberController.deleteMember,
 );
 

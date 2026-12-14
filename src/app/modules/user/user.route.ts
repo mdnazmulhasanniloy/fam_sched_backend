@@ -18,7 +18,11 @@ router.post(
   userController.createUser,
 );
 
-router.post('/invite-worker', userController.createWorker);
+router.post(
+  '/invite-worker',
+  auth(USER_ROLE.admin, USER_ROLE.sub_admin, USER_ROLE.super_admin),
+  userController.createWorker,
+);
 
 router.patch(
   '/update-my-profile', 
@@ -71,11 +75,15 @@ router.get(
   userController.getMyProfile,
 );
 
-router.get('/:id', userController.getUserById);
+router.get(
+  '/:id',
+  auth(USER_ROLE.admin, USER_ROLE.sub_admin, USER_ROLE.super_admin),
+  userController.getUserById,
+);
 
 router.get(
   '/',
-  // auth(USER_ROLE.admin),
+  auth(USER_ROLE.admin, USER_ROLE.sub_admin, USER_ROLE.super_admin),
   userController.getAllUser,
 );
 

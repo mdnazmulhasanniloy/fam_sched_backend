@@ -14,7 +14,11 @@ const getUserDetailsFromToken = async (token: string) => {
     token,
     config.jwt_access_secret as string,
   );
+  if (decode?.purpose || !decode?.userId) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'you are not authorized!');
+  }
   const user = await User.findById(decode.userId).select('-password');
+  if (!user || user.isDeleted || user.status === 'blocked') return null;
   return user;
 };
 

@@ -4,7 +4,11 @@ import { eventsService } from './events.service';
 import sendResponse from '../../utils/sendResponse';
 
 const createEvents = catchAsync(async (req: Request, res: Response) => {
-  req.body.user = req?.user?.userId;
+  // `user` = whose calendar. Missing → the caller's own. An Admin passes the
+  // Owner's id; the service checks the caller may manage that calendar.
+  const requestedOwner = req.body?.user ? String(req.body.user) : '';
+  req.body.user = requestedOwner || req.user.userId;
+  req.body.createdBy = req.user.userId;
   const result = await eventsService.createEvents(req.body, req.user.userId);
   sendResponse(res, {
     statusCode: 201,

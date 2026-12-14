@@ -29,6 +29,8 @@ const paymentsSchema = new Schema<IPayments>(
       default: PAYMENT_STATUS.pending,
     },
     tranId: { type: String, default: null },
+    // Stripe Checkout session that paid this record; one session pays one record.
+    stripeSessionId: { type: String, index: { unique: true, sparse: true } },
     cardLast4: { type: String, default: null },
     receipt_url: { type: String, default: null },
     paymentIntentId: { type: String, default: null },

@@ -147,6 +147,26 @@ const confirmPayment = async (query: Record<string, any>) => {
       throw new AppError(httpStatus.NOT_FOUND, 'Payment Not Found!');
     }
 
+    // The Stripe charge must be for this payment: same amount, session not reused.
+    if (Number(charge?.amount) !== Math.round(Number(payment?.amount) * 100)) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        'Payment amount does not match this order',
+      );
+    }
+    const reused = await Payments.findOne({
+      stripeSessionId: String(sessionId),
+      _id: { $ne: payment._id },
+    });
+    if (reused) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        'This payment session was already used',
+      );
+    }
+    (payment as any).stripeSessionId = String(sessionId);
+    await payment.save({ session });
+
     if (payment?.status === PAYMENT_STATUS.paid)
       throw new AppError(httpStatus.BAD_REQUEST, 'Payment Already confirmed!');
     else if (payment?.status === PAYMENT_STATUS.cancel)

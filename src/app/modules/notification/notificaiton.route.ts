@@ -27,6 +27,17 @@ router.patch(
   ),
   notificationControllers.markAsDone,
 );
+router.patch(
+  '/:id/read',
+  auth(
+    USER_ROLE.user,
+    USER_ROLE.worker,
+    USER_ROLE.admin,
+    USER_ROLE.sub_admin,
+    USER_ROLE.super_admin,
+  ),
+  notificationControllers.markOneAsRead,
+);
 router.delete(
   '/',
   auth(

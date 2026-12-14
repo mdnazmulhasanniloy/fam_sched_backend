@@ -25,6 +25,9 @@ const initializeSocketIO = async (server: HttpServer) => {
       console.warn(`Socket ${socket.id} connected without userId`);
       return;
     }
+    // Private room: per-user events are sent only to this user's sockets.
+    socket.join(`user:${userId}`);
+
     // Redis ID -> socketID map
     await pubClient.hSet('userId_to_socketId', userId, socket.id);
 

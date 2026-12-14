@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { Role, USER_ROLE } from './user.constants';
 
 const guestValidationSchema = z.object({
   body: z.object({
@@ -7,8 +6,9 @@ const guestValidationSchema = z.object({
     email: z
       .string({ required_error: 'Email is required' })
       .email({ message: 'Invalid email address' }),
-    role: z.enum([...Role] as [string, ...string[]]).default(USER_ROLE.worker),
-    password: z.string({ required_error: 'Password is required' }),
+    password: z
+      .string({ required_error: 'Password is required' })
+      .min(6, 'Password must be at least 6 characters'),
   }),
 });
 

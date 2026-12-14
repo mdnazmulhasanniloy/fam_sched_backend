@@ -85,13 +85,19 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
     });
     // message = req.t(message);
   }
+  // Never show internal error text (DB, stack, library messages) to clients.
+  if (statusCode >= 500 && config.NODE_ENV !== 'development') {
+    console.error('Unhandled error:', err);
+    message = 'Something went wrong. Please try again.';
+    errorSources = [{ path: '', message }];
+  }
   try {
     res.status(statusCode).json({
       success: false,
       message: message,
       // message: message,
       errorSources: errorSources,
-      err,
+      ...(config.NODE_ENV === 'development' ? { err } : {}),
       stack: config.NODE_ENV === 'development' ? err?.stack : null,
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -101,7 +107,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
       // message: message? req.t(message) : null,
       message: message,
       errorSources,
-      err,
+      ...(config.NODE_ENV === 'development' ? { err } : {}),
       stack: config.NODE_ENV === 'development' ? err?.stack : null,
     });
   }

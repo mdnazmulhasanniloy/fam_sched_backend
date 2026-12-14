@@ -9,7 +9,7 @@ import bcrypt from 'bcrypt';
 import config from '../../config';
 import { pubClient } from '../../redis';
 import generateCryptoString from '../../utils/generateCryptoString';
-import { USER_ROLE } from './user.constants';
+import { Login_With, USER_ROLE } from './user.constants';
 import path from 'path';
 import { sendEmail } from '../../utils/mailSender';
 import QueryBuilder from '../../core/builder/QueryBuilder';
@@ -31,6 +31,33 @@ const createUser = async (payload: IUser): Promise<IUser> => {
     const user = await User.findByIdAndUpdate(isExist?._id, updateData, {
       new: true,
     });
+    if (!user) {
+      throw new AppError(httpStatus.BAD_REQUEST, 'user creation failed');
+    }
+    return user;
+  } else if (
+    isExist &&
+    isExist.needsPasswordChange &&
+    !isExist.password &&
+    isExist.loginWth === Login_With.credentials
+  ) {
+    // Invited by a calendar owner but never opened the invite link: let them
+    // finish by signing up in the app. Nothing is granted until the emailed
+    // OTP is verified (verifySignupOtp), and the invite link keeps working.
+    const user = await User.findByIdAndUpdate(
+      isExist._id,
+      {
+        $set: {
+          name: payload.name || isExist.name,
+          password: await bcrypt.hash(
+            payload.password,
+            Number(config.bcrypt_salt_rounds),
+          ),
+          'verification.status': false,
+        },
+      },
+      { new: true },
+    );
     if (!user) {
       throw new AppError(httpStatus.BAD_REQUEST, 'user creation failed');
     }

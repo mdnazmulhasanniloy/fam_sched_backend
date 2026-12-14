@@ -8,14 +8,16 @@ import { User } from '../modules/user/user.models';
 
 const auth = (...userRoles: string[]) => {
   return catchAsync(async (req, res, next) => {
-    // const [bearer, tokenValue] = req?.headers?.authorization?.split(' ');
-     
-    const token = req?.headers?.authorization?.split(' ')[1];
+    const header = req?.headers?.authorization;
+    const token =
+      typeof header === 'string' && header.startsWith('Bearer ')
+        ? header.slice(7).trim()
+        : '';
 
     if (!token) {
       throw new AppError(httpStatus.UNAUTHORIZED, 'you are not authorized!');
     }
-    let decode;
+    let decode: JwtPayload;
     try {
       decode = jwt.verify(
         token,
@@ -24,16 +26,29 @@ const auth = (...userRoles: string[]) => {
     } catch (err) {
       throw new AppError(httpStatus.UNAUTHORIZED, 'unauthorized');
     }
-    const { role, userId } = decode;
-    const isUserExist = await User.IsUserExistId(userId);
 
-    if (!isUserExist) {
-      throw new AppError(httpStatus.NOT_FOUND, 'user not found');
+    // OTP / reset / verification tokens share the secret but are never access tokens.
+    if (decode?.purpose || !decode?.userId) {
+      throw new AppError(httpStatus.UNAUTHORIZED, 'unauthorized');
     }
-    if (userRoles && !userRoles.includes(role)) {
-      throw new AppError(httpStatus.UNAUTHORIZED, 'You are not authorized');
+
+    const user = await User.findById(decode.userId).select(
+      'role status isDeleted',
+    );
+    if (!user || user.isDeleted) {
+      throw new AppError(httpStatus.UNAUTHORIZED, 'user not found');
     }
-    req.user = decode;
+    if (user.status === 'blocked') {
+      throw new AppError(httpStatus.FORBIDDEN, 'This account is blocked');
+    }
+
+    // Use the role stored now, not the one frozen in the token, so a role
+    // change (e.g. removing platform admin) applies at once.
+    const role = user.role;
+    if (userRoles.length && !userRoles.includes(role)) {
+      throw new AppError(httpStatus.FORBIDDEN, 'You are not authorized');
+    }
+    req.user = { ...decode, userId: String(user._id), role };
     next();
   });
 };

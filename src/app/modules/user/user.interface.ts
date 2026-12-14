@@ -32,7 +32,15 @@ export interface IUser {
     otp: string | number;
     expiresAt: Date;
     status: boolean;
+    attempts?: number;
   };
+  passwordReset?: {
+    otpHash?: string | null;
+    expiresAt?: Date | null;
+    attempts?: number;
+    nonce?: string | null;
+    nonceExpiresAt?: Date | null;
+  } | null;
   device: {
     ip: string;
     browser: string;

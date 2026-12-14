@@ -17,8 +17,9 @@ router.post(
 );
 router.get('/confirm-payment', paymentsController.confirmPayment);
 
-router.post('/', paymentsController.createPayments);
-router.get('/:id', paymentsController.getPaymentsById);
-router.get('/', paymentsController.getAllPayments);
+const adminRoles = [USER_ROLE.admin, USER_ROLE.sub_admin, USER_ROLE.super_admin];
+router.post('/', auth(...adminRoles), paymentsController.createPayments);
+router.get('/:id', auth(...adminRoles), paymentsController.getPaymentsById);
+router.get('/', auth(...adminRoles), paymentsController.getAllPayments);
 
 export const paymentsRoutes = router;

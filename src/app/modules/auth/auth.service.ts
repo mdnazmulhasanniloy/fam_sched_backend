@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
-import jwt, { JwtPayload, Secret } from 'jsonwebtoken';
+import jwt, { JwtPayload } from 'jsonwebtoken';
 import httpStatus from 'http-status';
 import AppError from '../../error/AppError';
 import {
@@ -11,18 +11,13 @@ import {
 import config from '../../config';
 import {
   createToken,
-  isValidFcmToken,
+  usableFcmToken,
   sendLoginNotification,
   verifyToken,
 } from './auth.utils';
-import { generateOtp } from '../../utils/otpGenerator';
-import moment from 'moment';
-import { sendEmail } from '../../utils/mailSender';
 import bcrypt from 'bcrypt';
 import { IUser } from '../user/user.interface';
 import { User } from '../user/user.models';
-import path from 'path';
-import fs from 'fs';
 import UAParser from 'ua-parser-js';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import { Login_With, USER_ROLE } from '../user/user.constants';
@@ -32,6 +27,13 @@ import {
   activatePendingMembershipsForUser,
   assertInviteToken,
 } from '../member/member.activation';
+import { startPasswordReset } from '../otp/otp.service';
+import {
+  TOKEN_PURPOSE,
+  hashSecret,
+  safeEqualHash,
+  verifyPurposeToken,
+} from '../../utils/securityTokens';
 
 const ensureTemporaryPasswordIsValid = (user: IUser) => {
   if (
@@ -56,6 +58,12 @@ const login = async (payload: TLogin, req: Request) => {
     throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted');
   }
 
+  if (!user.password) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'Please open your invitation email to set a password, or sign in with Google/Apple',
+    );
+  }
   if (!(await User.isPasswordMatched(payload.password, user.password))) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Password does not match');
   }
@@ -66,9 +74,10 @@ const login = async (payload: TLogin, req: Request) => {
     throw new AppError(httpStatus.FORBIDDEN, 'User account is not verified');
   }
 
-  if (payload?.fcmToken && !(await isValidFcmToken(payload?.fcmToken)))
-    throw new AppError(httpStatus.BAD_REQUEST, 'FCM Token is invalid');
-  if (payload.fcmToken && payload.fcmToken !== '') {
+  // A missing/invalid push token must not block sign-in (simulator, push
+  // permission denied, "null" from the app): sign in, just don't store it.
+  payload.fcmToken = (await usableFcmToken(payload?.fcmToken)) as string;
+  if (payload.fcmToken) {
     await sendLoginNotification(payload.fcmToken);
   }
   const jwtPayload: { userId: string; role: string } = {
@@ -112,6 +121,15 @@ const login = async (payload: TLogin, req: Request) => {
     new: true,
     upsert: false,
   });
+
+  // An existing account that was invited joins the calendar when it signs in.
+  if (!user.needsPasswordChange) {
+    try {
+      await activatePendingMembershipsForUser(String(user._id));
+    } catch (err) {
+      console.error('Membership activation after login failed:', err);
+    }
+  }
 
   return {
     user,
@@ -210,122 +228,72 @@ const acceptInvite = async (payload: {
   };
 };
 
-// Forgot password
+// Forgot password: OTP goes to the inbox; the returned token only unlocks the OTP step.
 const forgotPassword = async (email: string) => {
-  const user = await User.isUserExist(email);
-
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+  if (!email || typeof email !== 'string') {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Email is required');
   }
-  if (user?.isDeleted) {
-    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  }
-
-  const jwtPayload = {
-    email: email,
-    userId: user?._id,
-  };
-
-  const token = jwt.sign(jwtPayload, config.jwt_access_secret as Secret, {
-    expiresIn: '3m',
-  });
-
-  const currentTime = new Date();
-  const otp = generateOtp();
-  const expiresAt = moment(currentTime).add(3, 'minute');
-  const passwordChangedAt = moment(currentTime).add(5, 'minute');
-
-  await User.findByIdAndUpdate(user?._id, {
-    needsPasswordChange: true,
-    passwordChangedAt,
-    verification: {
-      otp,
-      expiresAt,
-      status: true,
-    },
-  });
-
-  const otpEmailPath = path.join(
-    __dirname,
-    '../../../../public/view/forgot_pass_mail.html',
-  );
-
-  await sendEmail(
-    user?.email,
-    'Your reset password OTP is',
-    fs
-      .readFileSync(otpEmailPath, 'utf8')
-      .replace('{{otpCode}}', otp)
-      .replace('{{fullName}}', user?.name)
-      .replace(
-        '{{resetUrl}}',
-        `${config.server_url}/auth/reset-password-page?token=${token}`.trim(),
-      ),
-  );
-  return { email, token };
+  return startPasswordReset(email.trim().toLowerCase());
 };
 
-// Reset password
+// Reset password: needs a single-use reset token (after OTP, or from the email link).
 const resetPassword = async (token: string, payload: TResetPassword) => {
-  let decode;
-  try {
-    decode = jwt.verify(
-      token,
-      config.jwt_access_secret as string,
-    ) as JwtPayload;
-  } catch (err) {
-    throw new AppError(
-      httpStatus.UNAUTHORIZED,
-      'Session has expired. Please try again',
-    );
-  }
-  const user: IUser | null = await User.findById(decode?.userId).select(
-    'isDeleted verification',
-  );
+  const decoded = verifyPurposeToken(token, TOKEN_PURPOSE.passwordReset);
 
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  }
-
-  const expiresAtPlus3Min = moment(user.verification.expiresAt)
-    .add(3, 'minutes')
-    ?.toDate();
-
-  if (new Date() > expiresAtPlus3Min) {
-    throw new AppError(httpStatus.FORBIDDEN, 'Session has expired');
-  }
-
-  if (!user?.verification?.status) {
-    throw new AppError(httpStatus.FORBIDDEN, 'OTP is not verified yet');
-  }
   if (payload?.newPassword !== payload?.confirmPassword) {
     throw new AppError(
       httpStatus.BAD_REQUEST,
       'New password and confirm password do not match',
     );
   }
+  if (!payload?.newPassword || payload.newPassword.length < 6) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'Password must be at least 6 characters',
+    );
+  }
+
+  const user = await User.findById(decoded?.userId).select(
+    '+passwordReset isDeleted',
+  );
+  if (!user || user.isDeleted) {
+    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+  }
+  const reset = user.passwordReset;
+  if (
+    !reset?.nonce ||
+    !reset.nonceExpiresAt ||
+    new Date() > new Date(reset.nonceExpiresAt) ||
+    !safeEqualHash(hashSecret(reset.nonce), hashSecret(decoded.nonce || ''))
+  ) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      'Session has expired. Please request a new code',
+    );
+  }
 
   const hashedPassword = await bcrypt.hash(
-    payload?.newPassword,
+    payload.newPassword,
     Number(config.bcrypt_salt_rounds),
   );
 
-  const result = await User.findByIdAndUpdate(decode?.userId, {
-    password: hashedPassword,
-    needsPasswordChange: false,
-    temporaryPasswordExpiresAt: null,
-    passwordChangedAt: new Date(),
-    verification: {
-      otp: 0,
-      status: true,
+  const result = await User.findByIdAndUpdate(
+    user._id,
+    {
+      $set: {
+        password: hashedPassword,
+        needsPasswordChange: false,
+        temporaryPasswordExpiresAt: null,
+        passwordChangedAt: new Date(),
+        passwordReset: null,
+        // The emailed code proves the address, so an unverified sign-up is
+        // verified now (and its unverified-account expiry is cleared).
+        'verification.status': true,
+        expireAt: null,
+      },
     },
-  });
-
-  try {
-    await activatePendingMembershipsForUser(String(decode?.userId));
-  } catch (err) {
-    console.error('Membership activation after reset password failed:', err);
-  }
+    { new: true },
+  );
 
   return result;
 };
@@ -398,9 +366,7 @@ const googleLogin = async (payload: any, req: Request) => {
     if (!decodedToken)
       throw new AppError(httpStatus.BAD_REQUEST, 'Invalid token');
 
-    if (payload?.fcmToken && !(await isValidFcmToken(payload?.fcmToken))) {
-      throw new AppError(httpStatus.BAD_REQUEST, 'FCM Token is invalid');
-    }
+    payload.fcmToken = (await usableFcmToken(payload?.fcmToken)) as string;
 
     if (decodedToken.email_verified === false) {
       throw new AppError(
@@ -499,7 +465,7 @@ const googleLogin = async (payload: any, req: Request) => {
       profile: decodedToken?.picture,
       expireAt: null,
       phoneNumber: decodedToken?.phone_number,
-      role: payload?.role ?? USER_ROLE.user,
+      role: USER_ROLE.user, // never trust a client-sent role
       loginWth: Login_With.google,
       'verification.status': true,
     });
@@ -573,9 +539,7 @@ const appleLogin = async (payload: any, req: Request) => {
     if (!decodedToken)
       throw new AppError(httpStatus.BAD_REQUEST, 'Invalid token');
 
-    if (payload?.fcmToken && !(await isValidFcmToken(payload?.fcmToken))) {
-      throw new AppError(httpStatus.BAD_REQUEST, 'FCM Token is invalid');
-    }
+    payload.fcmToken = (await usableFcmToken(payload?.fcmToken)) as string;
 
     if (!decodedToken.email) {
       throw new AppError(
@@ -674,7 +638,7 @@ const appleLogin = async (payload: any, req: Request) => {
       profile: decodedToken?.picture,
       expireAt: null,
       phoneNumber: decodedToken?.phone_number,
-      role: payload?.role ?? USER_ROLE.user,
+      role: USER_ROLE.user, // never trust a client-sent role
       loginWth: Login_With.apple,
       'verification.status': true,
     });

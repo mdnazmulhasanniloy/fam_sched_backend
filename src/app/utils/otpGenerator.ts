@@ -1,4 +1,4 @@
-export const generateOtp = () => {
-  const otp = Math.floor(100000 + Math.random() * 900000); // Generate a random 6-digit number
-  return otp.toString(); // Convert to string and return
-};
+import crypto from 'crypto';
+
+/** Cryptographically random 6-digit OTP. */
+export const generateOtp = () => crypto.randomInt(100000, 1000000).toString();

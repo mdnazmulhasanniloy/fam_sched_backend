@@ -18,6 +18,7 @@ export interface IEventInvitation {
 export interface IEvents {
   _id: string;
   user: ObjectId | IUser;
+  createdBy?: ObjectId | IUser | string;
   title: string;
   startEvent: Date;
   location: string;

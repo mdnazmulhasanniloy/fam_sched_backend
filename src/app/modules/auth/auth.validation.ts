@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { Role, USER_ROLE } from '../user/user.constants';
 
 const loginZodValidationSchema = z.object({
   body: z.object({
@@ -30,7 +29,6 @@ const googleLogin = z.object({
       required_error: 'Token is Required',
     }),
   }),
-  role: z.enum([...Role] as [string, ...string[]]).default(USER_ROLE.user),
 });
 const appleLogin = z.object({
   body: z.object({
@@ -39,7 +37,6 @@ const appleLogin = z.object({
       required_error: 'Token is Required',
     }),
   }),
-  role: z.enum([...Role] as [string, ...string[]]).default(USER_ROLE.user),
 });
 
 const acceptInviteSchema = z.object({

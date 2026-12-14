@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response } from 'express';
 import catchAsync from '../../utils/catchAsync';
 import { paymentsService } from './payments.service';
@@ -27,9 +28,18 @@ const confirmPayment = catchAsync(async (req: Request, res: Response) => {
   });
 });
 const revenueCatWebHook = catchAsync(async (req: Request, res: Response) => {
-  const authHeader = req.headers['authorization'];
-  console.log(authHeader !== config?.revenuecat_webhook_secret);
-  if (authHeader !== config?.revenuecat_webhook_secret) {
+  const authHeader = String(req.headers['authorization'] || '');
+  const secret = String(config?.revenuecat_webhook_secret || '').replace(
+    /^Bearer\s+/i,
+    '',
+  );
+  const provided = authHeader.replace(/^Bearer\s+/i, '');
+  // Refuse when no secret is configured (otherwise "undefined === undefined").
+  if (
+    !secret ||
+    provided.length !== secret.length ||
+    !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secret))
+  ) {
     throw new AppError(httpStatus?.UNAUTHORIZED, 'Unauthorized Access');
   }
   const result = await paymentsService.revenueCatWebHook(req?.body);
