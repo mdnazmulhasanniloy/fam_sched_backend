@@ -7,8 +7,8 @@ Details: `CHANGES_2026-12-14_SECURITY_AND_ADMIN.md` (what changed), `LOCAL_TEST_
 
 | Repo | Path | Branch | State |
 |---|---|---|---|
-| App (Flutter, "Anyday") | `/Users/ziaulhoque/flutter_projects/fam_sched` | `main` | All work **uncommitted** |
-| Backend (Express/TS + `ai_server/` FastAPI) | `/Users/ziaulhoque/Backend_projects/fam_sched_backend` | `security/malware-removal-and-admin-access` | All work **uncommitted** |
+| App (Flutter, "Anyday") | `/Users/ziaulhoque/flutter_projects/fam_sched` | `bug_fixing`, merged into `main` (2026-12-15) | Committed and pushed |
+| Backend (Express/TS + `ai_server/` FastAPI) | `/Users/ziaulhoque/Backend_projects/fam_sched_backend` | `bug_fixing`, merged into `main` (2026-12-15) | Committed and pushed |
 
 Copies of the change log, test report and this file are also in the backend root.
 
@@ -53,20 +53,20 @@ Copies of the change log, test report and this file are also in the backend root
 3. **Real subscription account.** It lives in production. The user tests it themselves; Claude does not log in to production with someone's password. That password was shared in chat, so it should be changed.
 4. **Before deploy:**
    - Rotate all secrets.
-   - Run `git rm --cached .env` in the backend (`.env` is tracked and now holds local test values; `.gitignore` is fixed).
+   - Backend `.env` is no longer tracked (checked 2026-12-15: only `.env.example` is tracked; `.gitignore` covers `.env`). The old `.env` still exists in git history (commit `9d43de1` removed it earlier), so rotating every secret is what protects you.
    - Run the role migration: `npx ts-node scripts/migrate-member-roles.ts` (dry run), then add `--apply`.
    - Put HTTPS on the API (the app default is still `http://<ip>:2000`).
    - Set `CORS_ORIGINS`, `REVENUECAT_WEBHOOK_SECRET`, `TRUST_PROXY` and `TRUST_CLOUDFLARE_IP`.
    - Configure the RevenueCat webhook. Without it `ownerPremium` stays false and Admins hit the paywall.
-5. Review and commit both repos (nothing committed yet). Cloudflare tunnel / upload not done.
+5. Both repos are committed and merged into `main`. Cloudflare tunnel / upload not done.
 
 ## 4. Secrets: where they are (never commit, never paste values in docs)
 
 | Secret | Location | Git |
 |---|---|---|
 | Firebase service account (project `fam-sched-app`) | backend `firebase.json` | ignored |
-| OpenAI key | backend `ai_server/.env` and backend `.env` (`OPENAI_API_KEY`) | ignored; backend `.env` still tracked, see §3 |
-| Local JWT/SMTP test values | backend `.env` (local only) | tracked, must be removed from the index |
+| OpenAI key | backend `ai_server/.env` and backend `.env` (`OPENAI_API_KEY`) | ignored |
+| Local JWT/SMTP test values | backend `.env` (local only) | ignored (not tracked) |
 | App config | app `.env` (points at `localhost` for local testing) | ignored |
 
 ## 5. Run everything locally

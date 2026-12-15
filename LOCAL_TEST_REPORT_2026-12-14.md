@@ -132,7 +132,7 @@ Theme, colors and the client's JSON texts were not touched.
 
 ## 5. Still open (needs the client / server owner)
 
-- **Backend `.env` is still tracked by git** (it holds local test secrets right now). Before any commit: `git rm --cached .env` in `fam_sched_backend` (it is already in `.gitignore`), then commit. Never commit a real `.env`.
+- **Backend `.env` is not tracked by git** (checked 2026-12-15; `.gitignore` covers it). Never commit a real `.env`. Older commits still contain it, so rotate the secrets.
 
 - New `OPENAI_API_KEY` (the current one, also the one sent again on 2026-12-14, is rejected by OpenAI) — AI cannot work until then. Create a new key in the OpenAI dashboard and revoke the old one.
 - Web page `CLIENT_URL/accept-invite` must exist on the dashboard (the invite email links there). Until it does, invitees can join by signing up in the app with the same email (T-4).
