@@ -71,9 +71,14 @@ export const sendAnydayMemberInviteEmail = async ({
   const base =
     (config.client_Url || config.server_url || '').replace(/\/$/, '') ||
     'https://anyday.app';
-  // Accounts that can already sign in get no token: signing in joins them.
+  // The invite page is served by this API (the marketing site has no
+  // /accept-invite page). Accounts that can already sign in get no token:
+  // signing in joins them.
+  const apiBase = String(config.server_url || '').replace(/\/$/, '');
   const activationUrl = inviteToken
-    ? `${base}/accept-invite?token=${encodeURIComponent(inviteToken)}`
+    ? apiBase
+      ? `${apiBase}/auth/accept-invite-page?token=${encodeURIComponent(inviteToken)}`
+      : `${base}/accept-invite?token=${encodeURIComponent(inviteToken)}`
     : base;
   const subject = `${inviterName} invited you to join their Anyday calendar`;
   const html = buildAnydayInviteHtml({

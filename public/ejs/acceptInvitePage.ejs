@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Join Anyday</title>
+    <style>
+      :root {
+        --primary: #765d56;
+        --primary-bg: #f0e6e2;
+        --danger: #c83636;
+        --success: #2a8a4b;
+        --text: #333;
+        --shadow: 0 15px 35px rgba(118, 93, 86, 0.15);
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+        background: linear-gradient(135deg, #f9f5f2 0%, #f0e6e2 100%);
+      }
+      .card {
+        background: #fff;
+        border-radius: 20px;
+        padding: 40px;
+        max-width: 460px;
+        width: 100%;
+        box-shadow: var(--shadow);
+        border: 1px solid #e8d9d4;
+        text-align: center;
+      }
+      h1 { color: var(--primary); font-size: 26px; margin-bottom: 8px; }
+      p.lead { color: #666; font-size: 14px; margin-bottom: 20px; }
+      .form-group { text-align: left; margin-bottom: 16px; }
+      label { display: block; margin-bottom: 6px; color: var(--text); font-weight: 600; font-size: 14px; }
+      input {
+        width: 100%;
+        padding: 12px;
+        border: 1px solid #ccc;
+        border-radius: 10px;
+        font-size: 14px;
+        background: #fdfaf8;
+      }
+      input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px rgba(118, 93, 86, 0.15); }
+      button {
+        width: 100%;
+        padding: 13px;
+        border: 0;
+        border-radius: 10px;
+        background: var(--primary);
+        color: #fff;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      #msg { margin-top: 14px; font-size: 14px; min-height: 20px; }
+      #msg.error { color: var(--danger); }
+      #msg.ok { color: var(--success); }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card" data-token="<%= typeof token === 'string' ? token : '' %>">
+      <h1>Join Anyday</h1>
+      <p class="lead">Choose a password to activate your account. After that, sign in to the Anyday app with your email and this password.</p>
+      <form id="form" novalidate>
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input id="password" type="password" minlength="6" autocomplete="new-password" required />
+        </div>
+        <div class="form-group">
+          <label for="confirm">Confirm password</label>
+          <input id="confirm" type="password" minlength="6" autocomplete="new-password" required />
+        </div>
+        <button id="submit" type="submit">Activate account</button>
+        <div id="msg" role="alert"></div>
+      </form>
+    </div>
+    <script>
+      (function () {
+        var card = document.getElementById('card');
+        var token = card.getAttribute('data-token');
+        var form = document.getElementById('form');
+        var msg = document.getElementById('msg');
+        var btn = document.getElementById('submit');
+        function say(text, cls) { msg.textContent = text; msg.className = cls || ''; }
+        if (!token) { say('This invitation link is invalid or incomplete.', 'error'); btn.disabled = true; }
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var password = document.getElementById('password').value;
+          var confirm = document.getElementById('confirm').value;
+          if (password.length < 6) return say('Password must be at least 6 characters.', 'error');
+          if (password !== confirm) return say('Passwords do not match.', 'error');
+          btn.disabled = true; say('Activating...');
+          fetch('/api/v1/auth/accept-invite', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: token, password: password, confirmPassword: confirm })
+          })
+            .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+            .then(function (res) {
+              if (res.ok) {
+                form.style.display = 'none';
+                say('Your account is active. Open the Anyday app and sign in.', 'ok');
+              } else {
+                btn.disabled = false;
+                say((res.body && res.body.message) || 'This invitation could not be activated. It may have expired.', 'error');
+              }
+            })
+            .catch(function () { btn.disabled = false; say('Network error. Please try again.', 'error'); });
+        });
+      })();
+    </script>
+  </body>
+</html>

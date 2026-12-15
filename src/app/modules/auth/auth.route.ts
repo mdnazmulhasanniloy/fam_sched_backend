@@ -58,6 +58,13 @@ router.patch('/reset-password', authControllers.resetPassword);
 
 router.get('/reset-password-page', authControllers.resetPasswordLink);
 
+// Invite email link target: lets an invited person set a password in the browser.
+router.get('/accept-invite-page', (req, res) => {
+  res.render('acceptInvitePage', {
+    token: typeof req.query.token === 'string' ? req.query.token : '',
+  });
+});
+
 router.get('/password-reset-success', (req, res) => {
   res.render('successMessage', {
     hadeTitle: 'Password Reset Successful',
